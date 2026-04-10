@@ -1,5 +1,7 @@
 package com.company.gdpicturebackend.Request;
 
+import lombok.Data;
+
 @Data
 public class PageRequest {
 
