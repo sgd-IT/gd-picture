@@ -994,3 +994,277 @@ pre.dsh-folded .code-block-extension-foldBtn{transform:rotate(-90deg)}
   }
 })();
 </script>
+<!--dsh-toc-fix:start--><style id="dsh-toc-fix-style">
+.markdown-navigation .title-anchor{cursor:pointer;border-radius:6px;-webkit-user-select:none;user-select:none;transition:background-color .15s,color .15s}
+.markdown-navigation .title-anchor:hover{background-color:#f2f7ff;color:#0b6bd4}
+.markdown-navigation .title-anchor:focus-visible{outline:2px solid #1990ff;outline-offset:-2px}
+.markdown-navigation .title-anchor.dsh-dead{cursor:default;opacity:.45}
+.markdown-navigation .title-anchor.dsh-dead:hover{background-color:transparent;color:inherit}
+.dsh-flash{animation:dshTocFlash 1.4s ease-out}
+@keyframes dshTocFlash{0%{background-color:#ffe58f}55%{background-color:#fff3bf}100%{background-color:transparent}}
+</style><script id="dsh-toc-fix-script">
+(function(){
+  "use strict";
+  if (window.__dshTocFix) { return; }
+  window.__dshTocFix = true;
+
+  function qsa(root, sel){
+    return Array.prototype.slice.call((root || document).querySelectorAll(sel));
+  }
+  function norm(s){
+    return String(s == null ? "" : s).replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+  }
+  function textOf(el){ return norm(el && el.textContent); }
+
+  var nav = document.querySelector(".markdown-navigation");
+  if (!nav) { return; }
+  var items = qsa(nav, ".title-anchor");
+  if (!items.length) { return; }
+
+  var scope = document.querySelector(".markdown-body")
+           || document.querySelector(".course-container")
+           || document.body;
+
+  function headingPool(){
+    var withId = qsa(scope, "h1[data-id],h2[data-id],h3[data-id],h4[data-id],h5[data-id],h6[data-id]");
+    if (withId.length) { return withId; }
+    return qsa(scope, "h1,h2,h3,h4,h5,h6");
+  }
+
+  // Fallback for sections that SingleFile failed to convert into heading
+  // elements: locate the leftover literal markdown text (e.g. "#### 2、执行搜索")
+  // and measure it with a Range so scrolling stays precise.
+  function findTextRect(want){
+    if (!want) { return null; }
+    var stripped = want.replace(/^#{1,6}\s*/, "");
+    var walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, null);
+    var node;
+    while ((node = walker.nextNode())) {
+      var v = norm(node.nodeValue);
+      if (!v || v.length > want.length + 24) { continue; }
+      var hit = (v === want) || (v === stripped) ||
+                (v.replace(/^#{1,6}\s*/, "") === stripped);
+      if (!hit) { continue; }
+      var start = node.nodeValue.indexOf(stripped);
+      if (start < 0) { start = 0; }
+      var range = document.createRange();
+      try {
+        range.setStart(node, start);
+        range.setEnd(node, Math.min(node.nodeValue.length, start + stripped.length));
+      } catch (e) { return null; }
+      return range;
+    }
+    return null;
+  }
+
+  var pool = headingPool();
+  var cursor = 0;
+  var pairs = [];
+
+  // keep pairs in document order even when a pending entry is resolved later
+  function addPair(p){
+    pairs.push(p);
+    pairs.sort(function(a, b){ return a.order - b.order; });
+  }
+
+  items.forEach(function(it, order){
+    var want = textOf(it);
+    it.setAttribute("role", "link");
+    it.setAttribute("tabindex", "0");
+    if (!it.title) { it.title = want; }
+
+    var idx = -1, k;
+    for (k = cursor; k < pool.length; k++) { if (textOf(pool[k]) === want) { idx = k; break; } }
+    if (idx < 0) {
+      for (k = 0; k < pool.length; k++) { if (textOf(pool[k]) === want) { idx = k; break; } }
+    }
+    var el = idx >= 0 ? pool[idx] : null;
+    if (idx >= 0) { cursor = idx + 1; }
+
+    it.__dshOrder = order;
+    it.__dshEl = el;
+    it.__dshPending = !el;
+    if (el) { addPair({ item: it, el: el, order: order }); }
+  });
+
+  // Drop the highlight that was frozen in at save time; the scrollspy
+  // below re-derives the correct entry.
+  items.forEach(function(it){ it.classList.remove("active"); });
+
+  function resolvePending(it){
+    if (!it.__dshPending) { return it.__dshEl; }
+    it.__dshPending = false;
+    var range = findTextRect(textOf(it));
+    if (!range) {
+      it.classList.add("dsh-dead");
+      it.setAttribute("aria-disabled", "true");
+      return null;
+    }
+    it.__dshRange = range;
+    addPair({ item: it, el: null, range: range, order: it.__dshOrder });
+    return it;
+  }
+
+  function rectOf(p){
+    if (p.el) { return p.el.getBoundingClientRect(); }
+    try { return p.range.getBoundingClientRect(); } catch (e) { return null; }
+  }
+  function pairOf(it){
+    for (var i = 0; i < pairs.length; i++) { if (pairs[i].item === it) { return pairs[i]; } }
+    return null;
+  }
+
+  function scrollerOf(el){
+    var p = el && el.parentElement;
+    while (p && p !== document.body && p !== document.documentElement) {
+      var ov;
+      try { ov = getComputedStyle(p).overflowY; } catch (e) { ov = ""; }
+      if ((ov === "auto" || ov === "scroll") && p.scrollHeight > p.clientHeight + 1) { return p; }
+      p = p.parentElement;
+    }
+    return null;
+  }
+
+  // Height of fixed/sticky chrome that actually overlays the TOP of the
+  // scroll box, so a jumped-to heading is not hidden behind it.
+  function topInset(boxRect){
+    var best = 0;
+    qsa(document, "header,.ant-layout-header,.course-header,.ant-affix,.ant-layout-sider,.catelogue-container")
+      .forEach(function(e){
+        var cs;
+        try { cs = getComputedStyle(e); } catch (err) { return; }
+        if (cs.position !== "fixed" && cs.position !== "sticky") { return; }
+        var r = e.getBoundingClientRect();
+        if (r.height <= 0 || r.width <= 0) { return; }
+        // must sit at the top edge of the scroll box and extend below it
+        if (r.top > boxRect.top + 1 || r.bottom <= boxRect.top) { return; }
+        // must horizontally cover the text column (excludes the right TOC
+        // panel and the left chapter sidebar, which never overlay content)
+        var hOverlap = r.left <= boxRect.left + 80 && r.right >= boxRect.left + 160;
+        if (!hOverlap) { return; }
+        var over = r.bottom - boxRect.top;
+        if (over > best) { best = over; }
+      });
+    return Math.max(0, Math.min(best, 240));
+  }
+
+  function docTop(){
+    return window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0;
+  }
+  function smoothTo(node, value){
+    var v = Math.max(0, Math.round(value));
+    try { node.scrollTo({ top: v, behavior: "smooth" }); }
+    catch (e) { node.scrollTop = v; }
+  }
+
+  function flash(p){
+    var el = p.el || (p.range && p.range.startContainer && p.range.startContainer.parentElement);
+    if (!el || !el.classList) { return; }
+    el.classList.remove("dsh-flash");
+    void el.offsetWidth;
+    el.classList.add("dsh-flash");
+    setTimeout(function(){ el.classList.remove("dsh-flash"); }, 1500);
+  }
+
+  function jumpTo(p){
+    var r = rectOf(p);
+    if (!r) { return; }
+    var el = p.el || (p.range && p.range.startContainer && p.range.startContainer.parentElement);
+    var box = scrollerOf(el || scope);
+    if (box) {
+      var br = box.getBoundingClientRect();
+      var pad = topInset(br) + 18;
+      smoothTo(box, box.scrollTop + r.top - br.top - pad);
+    } else {
+      var pad2 = topInset({ top: 0, left: 0, right: document.documentElement.clientWidth, bottom: 0 }) + 18;
+      smoothTo(window, docTop() + r.top - pad2);
+    }
+    flash(p);
+  }
+
+  function setActive(it){
+    if (it && it.classList.contains("active")) { return; }
+    items.forEach(function(x){ x.classList.remove("active"); });
+    if (it) { it.classList.add("active"); }
+  }
+
+  function revealInNav(it){
+    var sc = nav;
+    while (sc && sc !== document.body) {
+      var ov;
+      try { ov = getComputedStyle(sc).overflowY; } catch (e) { ov = ""; }
+      if ((ov === "auto" || ov === "scroll") && sc.scrollHeight > sc.clientHeight + 1) { break; }
+      sc = sc.parentElement;
+    }
+    if (!sc || sc === document.body) { return; }
+    var r = it.getBoundingClientRect(), sr = sc.getBoundingClientRect();
+    if (r.top < sr.top + 8) { sc.scrollTop -= (sr.top + 8 - r.top); }
+    else if (r.bottom > sr.bottom - 8) { sc.scrollTop += (r.bottom - sr.bottom + 8); }
+  }
+
+  function activate(it){
+    if (it.__dshPending) { resolvePending(it); }
+    var p = pairOf(it);
+    setActive(it);
+    revealInNav(it);
+    if (p) { jumpTo(p); }
+  }
+
+  items.forEach(function(it){
+    it.addEventListener("click", function(ev){
+      ev.preventDefault();
+      ev.stopPropagation();
+      activate(it);
+    });
+    it.addEventListener("keydown", function(ev){
+      if (ev.key === "Enter" || ev.key === " " || ev.key === "Spacebar") {
+        ev.preventDefault();
+        activate(it);
+      }
+    });
+  });
+
+  // scrollspy: keep the entry of the section currently in view highlighted
+  var ticking = false;
+  function onScroll(){
+    if (ticking) { return; }
+    ticking = true;
+    requestAnimationFrame(function(){
+      ticking = false;
+      if (!pairs.length || document.body.classList.contains("dsh-rs-off")) { return; }
+      var el = pairs[0].el || scope;
+      var box = scrollerOf(el);
+      var br = box ? box.getBoundingClientRect() : { top: 0, left: 0 };
+      var line = (box ? topInset(br) : 0) + 28;
+      var current = null;
+      for (var i = 0; i < pairs.length; i++) {
+        var r = rectOf(pairs[i]);
+        if (!r || (r.height === 0 && r.top === 0 && r.bottom === 0)) { continue; }
+        if (r.top - (br.top + line) <= 0) { current = pairs[i].item; } else { break; }
+      }
+      if (current) { setActive(current); revealInNav(current); }
+    });
+  }
+  window.addEventListener("scroll", onScroll, true);
+  window.addEventListener("resize", onScroll, true);
+
+  // honour #heading-N in the saved URL (SingleFile keeps the original hash)
+  function applyHash(){
+    var h = (location.hash || "").replace(/^#/, "");
+    if (!h) { return; }
+    var key = h.replace(/"/g, "");
+    var el = scope.querySelector('[data-id="' + key + '"]') || document.getElementById(key);
+    if (!el) { return; }
+    var owner = null;
+    for (var i = 0; i < pairs.length; i++) { if (pairs[i].el === el) { owner = pairs[i].item; break; } }
+    if (owner) { setActive(owner); revealInNav(owner); }
+    setTimeout(function(){
+      var p = owner ? pairOf(owner) : { item: null, el: el };
+      jumpTo(p);
+    }, 80);
+  }
+  setTimeout(applyHash, 0);
+  setTimeout(onScroll, 400);
+})();
+</script><!--dsh-toc-fix:end-->
+
