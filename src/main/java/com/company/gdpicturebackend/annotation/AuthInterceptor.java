@@ -15,10 +15,20 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 
 import javax.annotation.Resource;
 import javax.servlet.http.HttpServletRequest;
+import java.util.Set;
 
 @Aspect
 @Component
 public class AuthInterceptor {
+
+    /**
+     * 免登录白名单，命中就直接放行。
+     */
+    private static final Set<String> WHITE_LIST = Set.of(
+            "/file/test/download",
+            "/file/upload",
+            "/picture/upload"
+    );
 
     @Resource
     private UserService userService;
@@ -34,6 +44,10 @@ public class AuthInterceptor {
         String mustRole = authCheck.mustRole();
         RequestAttributes requestAttributes = RequestContextHolder.currentRequestAttributes();
         HttpServletRequest request = ((ServletRequestAttributes) requestAttributes).getRequest();
+        // 白名单必须在取登录用户之前判断，否则未登录时 getLoginUser 已经把请求打回去了
+        if (isWhiteListed(request)) {
+            return joinPoint.proceed();
+        }
         // 当前登录用户
         User loginUser = userService.getLoginUser(request);
         UserRoleEnum mustRoleEnum = UserRoleEnum.getEnumByValue(mustRole);
@@ -54,5 +68,16 @@ public class AuthInterceptor {
         }
         // 通过权限校验，放行
         return joinPoint.proceed();
+    }
+
+    /**
+     * 判断当前请求是否命中免登录白名单
+     *
+     * @param request 当前请求
+     * @return true 表示命中白名单，可以直接放行
+     */
+    private boolean isWhiteListed(HttpServletRequest request) {
+        // 用 servletPath 而不是 requestURI：以后要是配了 context-path，requestURI 会带上前缀导致白名单失效
+        return WHITE_LIST.contains(request.getServletPath());
     }
 }
